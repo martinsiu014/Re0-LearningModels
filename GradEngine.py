@@ -10,6 +10,28 @@ def unbroadcasting(grad,target_shape):
             grad = np.sum(grad,axis=axis,keepdims=True)
     return grad
 
+def numeric_grad(function,*tensors, eps=1e-5,tolerance=1e-6):
+    for t in tensors:
+        t.zero_grad()
+    out = function(*tensors)
+    out.backward()
+
+    for idx,t in enumerate(tensors):
+        num_grad = np.zeros_like(t.data)
+        for ix in np.ndindex(t.data.shape):
+            orig = t.data[ix]
+
+            t.data[ix] = orig + eps
+            f_plus = function(*tensors).data.sum() # L = ∑out
+
+            t.data[ix] = orig - eps
+            f_minus = function(*tensors).data.sum()
+
+            t.data[ix] = orig
+
+            num_grad[ix] = np.float64(f_plus-f_minus)/ (2*eps)
+
+
 class Tensor:
 
     def __init__(self, data, requires_grad=False, _childern=()): #children is initalized as an empty set
@@ -66,6 +88,42 @@ class Tensor:
         out._backward = backward
         return out
 
+    def __pow__(self,n):
+
+        if isinstance(n, (int,float)):
+            out = Tensor(self.data**n , _childern=(self,))
+        else:
+            raise TypeError
+
+        def backward():
+            self.grad += (n*(self.data**(n-1))*out.grad) #chain rule again!
+
+
+        out._backward = backward
+        return out
+
+    def __neg__(self):
+        return self*-1
+
+    def __sub__(self,other):
+        return self +(-other)
+
+    def __truediv__(self,other):
+        other = other if isinstance(other, Tensor) else Tensor(other)
+        return self * (other**-1)
+
+    def __radd__(self,other):
+        return self + other
+    def __rsub__(self,other):
+        return self + (-other)
+    def __rmul__(self, other):
+        return self*other
+    def __rtruediv__(self,other):
+        return self * (other**-1)
+
+
+        
+
 
 
     def backward(self)-> None:
@@ -94,6 +152,9 @@ class Tensor:
         for node in reversed(topo): #[d,c,b,a] backward order
 
             node._backward()
+
+    def zero_grad(self) -> None:
+        self.grad = np.zeros_like(self.data)
             
 
 #AI test sets
@@ -122,3 +183,14 @@ assert np.allclose(s.grad, 10.0) and s.grad.shape == ()
 assert np.allclose(m.grad, [[5., 5.], [5., 5.]])
 
 print("Stage 2 passed!")
+
+
+
+a = Tensor([[1.0, -2.0, 3.0],
+            [0.5,  2.0, -1.0]])
+b = Tensor([0.5, -1.0, 2.0])
+
+numeric_grad(lambda a, b: ((a + b) ** 3) / (a * a + 1.0) - 2.0 * b, a, b)
+numeric_grad(lambda a, b: 10.0 - 2.0 / (a * a + 1.0) - b, a, b)
+
+print("stage3 passed")
