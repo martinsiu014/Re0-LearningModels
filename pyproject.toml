@@ -1,0 +1,37 @@
+[project]
+name = "re0-learningmodels"
+version = "0.1.0"
+description = "Models development projects"
+readme = "README.md"
+authors = [
+    { name = "Martin", email = "martinsiu0104@gmail.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "matplotlib>=3.11.2",
+    "numpy>=2.5.5",
+    "pandas>=3.1.2",
+    "pydantic>=2.14.4",
+    "pyyaml>=6.0.5",
+    "rich>=15.0.0",
+    "scikit-learn>=1.10.0",
+    "scipy>=1.18.1",
+    "seaborn>=0.13.2",
+    "tensorboardx>=2.6.5",
+    "torch>=2.14.1",
+    "torchvision>=0.29.1",
+    "tqdm>=4.70.2",
+]
+
+[project.scripts]
+re0-learningmodels = "re0_learningmodels:main"
+
+[build-system]
+requires = ["uv_build>=0.14.0,<0.15.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "ipykernel>=7.4.0",
+    "jupyterlab>=4.7.0",
+]
