@@ -51,6 +51,12 @@ def numeric_grad(function,*tensors, eps=1e-5,tolerance=1e-6):
             max_difference = np.max(np.abs(t.grad-num_grad))
             raise AssertionError(f"Arg {idx} grad mismatch max difference = {max_difference:3f}:\n"
                                 f"analytic:{t.grad}\nnumerical:{num_grad}")
+        
+def cross_entropy(logits,targets):
+        log_probs = logits.log_softmax(axis=-1)
+        target_logits = log_probs[np.arange(len(targets)),targets]
+        loss = - ( target_logits.mean() )
+        return loss
 
 
 class Tensor:
@@ -319,6 +325,8 @@ class Tensor:
         out = (exps)/(exps.sum(axis=axis,keepdims=True))
         return out
 
+    def log_softmax(self,axis=-1):
+        return ( self - self.logsumexp(axis=axis,keepdims=True) )
 
 
 
@@ -362,3 +370,46 @@ class Tensor:
         if self.requires_grad:
             self.grad = np.zeros_like(self.data)
             
+
+rng = np.random.default_rng(0)
+
+# T1: the famous extreme-logit test — must be finite, not NaN/inf
+logits = np.array([[1000., -1000., 0.], [-5., 5., 0.]])
+targets = np.array([0, 1])
+loss = cross_entropy(Tensor(logits, requires_grad=True), targets)
+assert np.isfinite(loss.data)
+
+# T2: gradient check on extreme logits (grads should be ~0 for confident
+# correct predictions, but finite-difference must still match)
+x = Tensor(rng.normal(scale=50, size=(4, 3)), requires_grad=True)
+t = np.array([0, 2, 1, 0])
+numeric_grad(lambda z: cross_entropy(z, t), x)
+
+# T3: log_softmax along axis=0 (not just -1), 2D
+x2 = Tensor(rng.normal(size=(3, 4)), requires_grad=True)
+numeric_grad(lambda z: z.log_softmax(axis=0).sum(), x2)
+
+# T4: closed-form gradient check for log_softmax
+x3 = Tensor(rng.normal(size=(5, 6)), requires_grad=True)
+x3.log_softmax(axis=-1).sum().backward()
+
+# Option A: the property that's actually true
+assert np.allclose(x3.grad.sum(axis=-1), 0, atol=1e-10)
+
+# Option B: stronger — compare against the closed form directly
+p = np.exp(x3.data - x3.data.max(axis=-1, keepdims=True))
+p /= p.sum(axis=-1, keepdims=True)          # plain-numpy softmax of x3.data
+assert np.allclose(x3.grad, 1 - x3.data.shape[-1] * p)
+
+# T5: cross-entropy grad rows sum to zero across classes
+x4 = Tensor(rng.normal(size=(7, 4)), requires_grad=True)
+cross_entropy(x4, np.array([1, 0, 3, 2, 0, 1, 3])).backward()
+assert np.allclose(x4.grad.sum(axis=-1), 0, atol=1e-10)
+
+# T6: mean-vs-sum convention — loss must equal manual -mean(log_softmax)
+x5 = Tensor(rng.normal(size=(6, 3)), requires_grad=True)
+lp = x5.log_softmax(axis=-1)
+manual = -(lp[np.arange(6), np.array([0, 2, 1, 0, 2, 1])]).data.mean()
+assert np.isclose(cross_entropy(x5, np.array([0, 2, 1, 0, 2, 1])).data, manual)
+
+print("successfully")
