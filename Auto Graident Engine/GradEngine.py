@@ -199,6 +199,17 @@ class Tensor:
             out._backward = _backward
         return out
 
+    def tanh(self):
+            req = _grad_enable and self.requires_grad
+            out = Tensor(  np.tanh(self.data) ,requires_grad=req, _children=(self,))
+
+            if req:
+                def _backward():
+                    self.grad += (1 - out.data**2)*out.grad
+
+                out._backward = _backward
+            return out
+
     def maximum(self,other):
         other = other if isinstance(other, Tensor) else Tensor(other)
 
@@ -333,6 +344,7 @@ class Tensor:
 
 
 
+
         
 
 
@@ -411,5 +423,20 @@ x5 = Tensor(rng.normal(size=(6, 3)), requires_grad=True)
 lp = x5.log_softmax(axis=-1)
 manual = -(lp[np.arange(6), np.array([0, 2, 1, 0, 2, 1])]).data.mean()
 assert np.isclose(cross_entropy(x5, np.array([0, 2, 1, 0, 2, 1])).data, manual)
+
+# T7: tanh gradient check — composition with mul so a wrong local
+# derivative can't hide behind a trivially-correct case
+x6 = Tensor(rng.normal(size=(5, 4)), requires_grad=True)
+numeric_grad(lambda z: (z * z.tanh()).sum(), x6)
+
+# T8: tanh backward identity check — d/dx tanh(x) = 1 - tanh(x)^2,
+# verified against plain numpy, no finite differences
+x7 = Tensor(rng.normal(size=6), requires_grad=True)
+x7.tanh().sum().backward()
+assert np.allclose(x7.grad, 1 - np.tanh(x7.data)**2)
+
+# T9: saturation — gradients must vanish (and stay finite) at extreme inputs
+x8 = Tensor(np.array([-500.0, 0.0, 500.0]), requires_grad=True)
+numeric_grad(lambda z: z.tanh().sum(), x8)
 
 print("successfully")
