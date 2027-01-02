@@ -4,6 +4,7 @@ print("Autograd module loaded successfully.")
 
 _grad_enable = True
 
+
 class no_grad:
     def __enter__(self): # __enter__ is a context manger, using the keyword "with" will call the object
         global _grad_enable
@@ -166,10 +167,32 @@ class Tensor:
 
         if req:
             def _backward():
-                if self.requires_grad:
-                    self.grad += unbroadcasting(out.grad @ np.swapaxes(other.data,-1,-2),self.data.shape)
-                if other.requires_grad:
-                    other.grad += unbroadcasting(np.swapaxes(self.data,-1,-2) @ out.grad,other.data.shape)
+                seed = out.grad
+                if self.data.ndim >= 2 and other.data.ndim >= 2:
+                    if self.requires_grad:
+                        self.grad += unbroadcasting(out.grad @ np.swapaxes(other.data,-1,-2),self.data.shape)
+                    if other.requires_grad:
+                        other.grad += unbroadcasting(np.swapaxes(self.data,-1,-2) @ out.grad,other.data.shape)
+
+                elif self.data.ndim == 1 and other.data.ndim==1:
+                    if self.requries_grad:
+                        other.grad += seed * self.data
+                    if other.requires_grad:
+                        self.grad += seed *  other.data
+
+                elif self.data.ndim == 1:
+                    if other.requires_grad:
+                        other.grad += np.outer(self.data ,seed)
+                    if self.requires_grad:
+                        self.grad += seed @ np.swapaxes(other.data,-1,-2)
+
+                else:
+                    if other.requires_grad:
+                            other.grad += np.einsum('...a,...ai ->i',seed,self.data)
+                    if self.requires_grad: # Contract batch/leading dims (...) and axis (a) of seed (..., a) with self.grad (..., a, i) -> (i,) /It multiplies seed by self.grad across every element and adds everything up across (11, 22, 33, 44, A) until only a 1D vector of length I is left.
+                        self.grad += seed[...,None] * other.data
+
+
 
 
             out._backward = _backward
@@ -381,7 +404,30 @@ class Tensor:
     def zero_grad(self) -> None:
         if self.requires_grad:
             self.grad = np.zeros_like(self.data)
-            
+
+class SGD:
+    def __init__(self,parameters,lr):
+        self.lr = lr
+        self.parameters = list(parameters)
+    def step(self):
+            for p in self.parameters:
+                if p.grad is not None:
+                    p.data += - self.lr * p.grad
+
+    def zero_grad(self):
+        for p in self.parameters:
+            p.zero_grad()
+
+class Linear:
+    def __init__(self,in_features,out_features):
+        self.w = Tensor(rng.normal(0,in_features**-0.5,size=(out_features,in_features)),requires_grad=True)
+        self.b = Tensor(np.zeros(out_features),requires_grad=True)
+
+    def __call__(self,x):
+            return (x@self.w.T + self.b)
+
+    def parameters(self):
+        return [self.w,self.b]
 
 rng = np.random.default_rng(0)
 
@@ -438,5 +484,31 @@ assert np.allclose(x7.grad, 1 - np.tanh(x7.data)**2)
 # T9: saturation — gradients must vanish (and stay finite) at extreme inputs
 x8 = Tensor(np.array([-500.0, 0.0, 500.0]), requires_grad=True)
 numeric_grad(lambda z: z.tanh().sum(), x8)
+
+# T10: SGD converges a scalar to its minimum, and step() survives a mixed list
+w = Tensor(10.0, requires_grad=True)
+opt = SGD([w], lr=0.1)
+for _ in range(200):
+    opt.zero_grad()
+    ((w - 3.0) ** 2).backward()
+    opt.step()
+assert abs(w.data - 3.0) < 1e-3
+
+# T11: numeric gradient check through the FULL layer — W, b, and the transpose backward
+layer = Linear(4, 3)
+xb = Tensor(rng.normal(size=(5, 4)))          # input: no grad needed
+numeric_grad(lambda w, b: (xb @ w.T + b).sum(), layer.w, layer.b)
+
+# T12: 1-D input path
+x1 = Tensor(rng.normal(size=4))
+numeric_grad(lambda w, b: (x1 @ w.T + b).sum(), layer.w, layer.b)
+
+# T13: shape sanity — batch of 5, out_features 3
+assert layer(Tensor(rng.normal(size=(5, 4)))).data.shape == (5, 3)
+
+# T12b: gradient check with the 1-D operand on the RIGHT
+xw = Tensor(rng.normal(size=(3, 4)), requires_grad=True)   # A: (3,4)
+v  = Tensor(rng.normal(size=4), requires_grad=True)        # v: (4,)
+numeric_grad(lambda a, b: (a @ b).sum(), xw, v)
 
 print("successfully")
